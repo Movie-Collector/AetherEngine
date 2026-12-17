@@ -1,4 +1,4 @@
-# AetherEngine 7.78.0, vendored with three patches
+# AetherEngine 7.78.0, vendored with local patches
 
 Upstream: <https://github.com/superuser404notfound/AetherEngine>, tag `7.78.0`
 (`be269bb8`), LGPL-3.0 with the App Store exception (`LICENSE`). Copied with
@@ -14,7 +14,6 @@ Changes from upstream:
    `Sources/AetherEngine/Video/HLSVideoEngine+HDR10StaticMetadata.swift` (new)
    and one call in `HLSVideoEngine.swift`, after the framing probe in the VOD
    load (look for "MovieCollector patch").
-
 3. An app-supplied frame processor for the picture processing route (#957):
    `VideoProcessingOptions.frameProcessor` (`PlayerState.swift`), the public
    `VideoFrameProcessor` protocol (`Video/VideoFrameProcessor.swift`, new), and
@@ -48,17 +47,97 @@ Changes from upstream:
    parameter sets. Measured after: 24 fps, about 50 % CPU, no drops. Not for
    the dual-layer decoder. Look for "MovieCollector patch (change 4)".
 
+5. The stream's PID on `TrackInfo` (for BD-J menus, which name audio and
+   subtitle streams by the disc's stream numbers, i.e. PIDs):
+   `TrackInfo.streamID: Int?` in `PlayerState.swift`, set from `AVStream.id`
+   in `Demuxer.trackInfo(from:index:)` (`Demuxer/Demuxer.swift`). Filled for
+   every audio and subtitle track the demuxer reads; nil for tracks that are no
+   demuxed stream (external subtitles, closed captions, live / remote HLS
+   renditions). A TrueHD track and the AC-3 core libavformat splits off it
+   share one PID.
+6. `seek(to:)` after `.ended` resumes playback at the target instead of being
+   ignored (upstream treats `.ended` as terminal; a disc that loops its menu
+   background replays the playlist from a mark on EndOfMedia, which otherwise
+   costs a full reload each loop). New file `AetherEngine+SeekFromEnd.swift`
+   holds the logic; small hooks in `AetherEngine.swift` (`seek(to:exact:)`,
+   the `.ended` guard in `seek(to:origin:...)`, `pause()`, a stored
+   `seekFromEndPlayOwed`) and `NativeAVPlayerHost.rearmEndOfMedia()`.
+   - Only a host `seek(to:)` on a VOD session with a video host still mounted
+     (native AVPlayer or software). Live and audio-only sessions, and every
+     other `.ended` rule (`canSeek`, `play()`, `togglePlayPause()`), are as
+     upstream.
+   - The native host's end latch (`didReachEnd`) is re-armed before the seek,
+     so the next end is reported again; the software host already clears its
+     end flags on every seek.
+   - After the seek lands the host is started directly (not through `play()`,
+     which on an item shorter than `endOfMediaEpsilonSeconds` reads every
+     position as the end and rewinds to 0, #164). A `pause()` while the seek
+     runs cancels that, and a newer seek that supersedes it settles it.
+7. An end that arrives while a load or a seek is settling stands (a start or
+   seek target in the last frames of a short item: the BD-J first-play
+   playlist 00099 lasts 0.3 s and starts at 0.25 s).
+   - Load: the autostart (`state = .playing` after `host.play()` in the
+     native, software and both audio paths of `AetherEngine.swift`) no longer
+     writes over an `.ended` the host's end sink published during the load
+     (`autostartState(from:)`). That was device run d6: "ended", then
+     "playing", and no end after it because the host reports its end once.
+   - Seek: the VOD seek finalize no longer covers an `.ended` published
+     during the seek with the transport's `.paused` / `.playing` or the #164
+     end park.
+
 The tests for change 2 are in
 `Packages/MCPlayback/Tests/MCPlaybackTests/HDR10StaticMetadataTests.swift`, for
 change 3 in `Packages/MCPlayback/Tests/MCPlaybackTests/FrameProcessorRouteTests.swift`
 and `PictureSetupTests.swift`, for change 4 in `AnnexBHardwareDecodeTests.swift`
 (set `MC_ANNEXB_TS` to an HEVC MPEG-TS clip for the decode test).
 
-To move to a newer engine, take the new tag the same way and re-apply changes 2
-to 4, unless upstream has taken them. Then drop the vendored copy and go back to
-`.package(url:exact:)`.
+The tests for changes 5 to 7 are in `EnginePatchTests.swift`. Those play a
+0.34 s m2ts fixture (`Fixtures/short-0.3s.m2ts`) through a real engine in
+`swift test` on the Mac (native route): PIDs from the probe, a seek after
+`.ended` that plays to the end again (twice), a pause that cancels the owed
+play, and loads at 0.25 / 0.3 / 0.33 s that end with `.ended` last. The
+races of change 7 don't happen on the Mac with a local file (the load
+returns before the item ends), so the two decisions are covered as unit
+tests of `autostartState(from:)` and the finalize guard is covered only by
+reading; it needs a device run to confirm.
 
-## Upstream issue / PR text
+### Not patched: "paused" with no "ended" (device run d7)
+
+On the device the engine once went `.paused` on 00099 and never published
+`.ended`. That could not be reproduced on the Mac (every load of a 0.34 s
+item at 0.1 to 0.33 s ended `loading → playing → paused → ended`), and
+no log of d7 exists, so there is no engine fix for it. What the reading of
+the engine found:
+
+- `.paused` just before `.ended` is the normal order on the native route:
+  AVPlayer's `timeControlStatus` goes `.paused` at the item's end (published
+  as `.paused` once the transport has rolled), and `didPlayToEndTime` follows
+  through an async hop (`recoverFromPrematureEnd`). `.paused` with no
+  `.ended` therefore means the end notification never became `didReachEnd`.
+- `recoverFromPrematureEnd` (AE#287) returns "handled" without publishing
+  the end when a seek started while it read the item off the main actor
+  (`seekGeneration` changed). If that seek also lands at the end, AVPlayer
+  is parked there with rate 0 and won't fire `didPlayToEndTime` again, so the
+  session stays `.paused`. A seek right after a load (the BD-J resume SEEK)
+  fits this shape.
+- `endOfMediaEpsilonSeconds` is 0.5 s, longer than the whole item. So every
+  position of a short playlist counts as "at the end": a seek finalize
+  publishes the #164 park (`.paused`), and `play()` from `.paused` rewinds to
+  0 first. A bridge must not use `play()` to resume a short playlist.
+- The #169 tail-park synthesis (`synthesizeEndOfMediaFromTailPark`) only
+  covers a player waiting to minimize stalls, not one paused at the end, and
+  runs from the telemetry sampler once per session.
+
+A fix that turns "paused at the end with play intent" into `.ended` would
+contradict upstream's #164 rule (a scrub to the end parks, it doesn't end),
+so it is left to the bridge: the spike's FALLBACK (clock frozen near the end
+for 3 s while not user-paused → go on by the wall clock) stays.
+
+To move to a newer engine, take the new tag the same way and re-apply
+changes 2 to 7, unless upstream has taken them (search for "MovieCollector
+patch"). Then drop the vendored copy and go back to `.package(url:exact:)`.
+
+## Upstream issue / PR text (change 2)
 
 **Title:** Native route: HDR10 static metadata from the SEI when the container
 declares none (m2ts, some MKV)
