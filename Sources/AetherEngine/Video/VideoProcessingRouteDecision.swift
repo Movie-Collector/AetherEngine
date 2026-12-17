@@ -40,16 +40,29 @@ enum VideoProcessingRouteDecision: Equatable {
 
     static func decide(
         options: VideoProcessingOptions?, osSupportsStage: Bool, isPQ: Bool, isDolbyVision: Bool,
-        carriesHDR10Plus: Bool, displayTakesHDR10: Bool, declared: HDR10StaticMetadata?,
+        presentsDolbyVisionBaseLayer: Bool = false, carriesHDR10Plus: Bool, displayTakesHDR10: Bool, declared: HDR10StaticMetadata?,
         width: Int, height: Int, isFourTwoZero: Bool, wirelessAirPlayRoute: Bool, demuxedAudioLive: Bool,
         stageFailedEarlier: (VideoProcessingPlan) -> Bool = { _ in false }
     ) -> VideoProcessingRouteDecision {
         guard let options else { return .notTaken(.preferenceOff) }
         guard osSupportsStage else { return .notTaken(.unsupportedOS) }
+        // MovieCollector patch (change 3): an app processor takes the kinds the host chose. A Dolby Vision
+        // source presenting its HDR10 base layer is HDR10 to it, and HDR10+ frames reach the display
+        // without their HDR10+ metadata (`PipelinedFrameStage`), so nothing maps them twice.
+        if options.frameProcessor != nil {
+            if isDolbyVision {
+                guard presentsDolbyVisionBaseLayer, options.processesDolbyVisionBaseLayer
+                else { return .notTaken(.dolbyVision) }
+            } else if carriesHDR10Plus {
+                guard options.processesHDR10Plus else { return .notTaken(.hdr10Plus) }
+            } else {
+                guard options.processesHDR10 else { return .notTaken(.preferenceOff) }
+            }
+        }
         // Dolby Vision first: a Profile 8.1 source is PQ too, and Apple's Dolby Vision is the better picture.
-        guard !isDolbyVision else { return .notTaken(.dolbyVision) }
+        guard !isDolbyVision || options.frameProcessor != nil else { return .notTaken(.dolbyVision) }
         guard isPQ else { return .notTaken(.notHDR10) }
-        guard !carriesHDR10Plus else { return .notTaken(.hdr10Plus) }
+        guard !carriesHDR10Plus || options.frameProcessor != nil else { return .notTaken(.hdr10Plus) }
         guard displayTakesHDR10 else { return .notTaken(.displayNotHDR10) }
         // MovieCollector patch (change 3): an app processor measures the frames itself, so missing or low
         // declared metadata does not keep it off. The plan's curve then only feeds the status and logs.

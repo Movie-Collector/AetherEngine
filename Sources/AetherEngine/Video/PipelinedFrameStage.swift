@@ -241,7 +241,9 @@ final class PipelinedFrameStage: @unchecked Sendable {
         // A seek since `submit` makes the frame stale, and a dropped frame has no picture: either frees its
         // slot without reaching the renderer.
         if !entry.dropped, isCurrent(entry.generation) {
-            deliver(entry.output ?? entry.original, entry.pts, entry.hdr10Plus)
+            // MovieCollector patch (change 3): a processed frame is a new picture; the source's HDR10+
+            // describes the old one, so it is not sent on with it.
+            deliver(entry.output ?? entry.original, entry.pts, entry.output == nil ? entry.hdr10Plus : nil)
         }
         slots.signal()
         undelivered.leave()

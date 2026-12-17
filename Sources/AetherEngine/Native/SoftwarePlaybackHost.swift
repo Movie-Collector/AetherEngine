@@ -226,6 +226,8 @@ final class SoftwarePlaybackHost {
     var videoProcessingPlan: VideoProcessingPlan?
     /// MovieCollector patch (change 3): the app's stage for `videoProcessingPlan`, nil for the built-in one.
     var videoFrameProcessor: (any VideoFrameProcessor)?
+    /// MovieCollector patch (change 3): whether it keeps on when HDR10+ shows up mid-stream.
+    var videoFrameProcessorTakesHDR10Plus = true
 
     /// The stage built for the current processing plan (a `FrameToneMapper`), nil when none was. Typed
     /// loosely for the same reason as `frameUpscaler`.
@@ -1340,7 +1342,8 @@ final class SoftwarePlaybackHost {
             #if !targetEnvironment(simulator)
             if #available(tvOS 26, iOS 26, macOS 26, visionOS 26, *) {
                 let interval = frameRate.flatMap { $0.isFinite && $0 > 0 ? 1 / $0 : nil } ?? 1.0 / 25
-                let stage = FrameToneMapper(plan: plan, frameInterval: interval, external: videoFrameProcessor)
+                let stage = FrameToneMapper(plan: plan, frameInterval: interval, external: videoFrameProcessor,
+                                            externalTakesHDR10Plus: videoFrameProcessorTakesHDR10Plus)
                 frameToneMapper = stage
                 let pipeline = makeFramePipeline(handler) { buffer, pts, hdr10Plus in
                     stage.begin(buffer, pts: pts, carriesHDR10Plus: hdr10Plus != nil)

@@ -2343,6 +2343,14 @@ public struct VideoProcessingOptions: Sendable, Equatable {
     /// the target, still takes the route: the processor measures the frames itself.
     public var frameProcessor: (any VideoFrameProcessor)?
 
+    /// Which sources the frame processor takes (change 3), so a host can choose per kind before it knows
+    /// the kind: plain HDR10, HDR10+, and the HDR10 base layer of a Dolby Vision source presented with
+    /// `dolbyVisionHandling = .baseLayerOnly`. A kind left out keeps its usual route. Without a frame
+    /// processor these are ignored (the engine's own stage takes plain HDR10 only).
+    public var processesHDR10: Bool = true
+    public var processesHDR10Plus: Bool = true
+    public var processesDolbyVisionBaseLayer: Bool = true
+
     public init(targetPeakNits: Double, frameProcessor: (any VideoFrameProcessor)? = nil) {
         self.targetPeakNits = targetPeakNits
         self.frameProcessor = frameProcessor
@@ -2351,6 +2359,8 @@ public struct VideoProcessingOptions: Sendable, Equatable {
     public static func == (lhs: VideoProcessingOptions, rhs: VideoProcessingOptions) -> Bool {
         lhs.targetPeakNits == rhs.targetPeakNits
             && lhs.frameProcessor.map(ObjectIdentifier.init) == rhs.frameProcessor.map(ObjectIdentifier.init)
+            && lhs.processesHDR10 == rhs.processesHDR10 && lhs.processesHDR10Plus == rhs.processesHDR10Plus
+            && lhs.processesDolbyVisionBaseLayer == rhs.processesDolbyVisionBaseLayer
     }
 }
 

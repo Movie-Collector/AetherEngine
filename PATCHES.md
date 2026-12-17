@@ -23,8 +23,14 @@ Changes from upstream:
    (set in `AetherEngine+Loading.swift`). With a processor set,
    `VideoProcessingRouteDecision.decide` also takes a source that declares no
    HDR10 metadata, or a peak at or below the target, because the processor
-   measures the frames itself. Everything else about the route stays the
-   engine's: HDR10 only (no Dolby Vision, no HDR10+), an HDR panel, the
+   measures the frames itself. It takes the kinds the host chose
+   (`processesHDR10`, `processesHDR10Plus`, `processesDolbyVisionBaseLayer`):
+   HDR10+, whose frames then reach the display without their HDR10+ metadata
+   (`PipelinedFrameStage` drops it for a processed frame, and `FrameToneMapper`
+   no longer switches off on it), and a Dolby Vision source loaded with
+   `dolbyVisionHandling = .baseLayerOnly` (its HDR10 base layer; the call
+   site in `AetherEngine.swift` passes `presentsDolbyVisionBaseLayer`).
+   Everything else about the route stays the engine's: an HDR panel, the
    two-frames-in-flight pipeline, and the failure and frame-budget rules. Look
    for "MovieCollector patch (change 3)". MCPlayback's `MCToneMap` (dynamic tone
    mapping ported from libplacebo) is the processor.

@@ -106,11 +106,13 @@ final class FrameToneMapper: @unchecked Sendable {
 
     /// MovieCollector patch (change 3): the app's stage, which then encodes every frame in place of the chain.
     private let external: (any VideoFrameProcessor)?
+    private let externalTakesHDR10Plus: Bool
 
     init(plan: VideoProcessingPlan, frameInterval: Double, external: (any VideoFrameProcessor)? = nil,
-         device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
+         externalTakesHDR10Plus: Bool = true, device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
         self.plan = plan
         self.external = external
+        self.externalTakesHDR10Plus = externalTakesHDR10Plus
         self.device = device
         queue = device?.makeCommandQueue()
         configuredInterval = frameInterval
@@ -135,7 +137,7 @@ final class FrameToneMapper: @unchecked Sendable {
         processLock.lock()
         defer { processLock.unlock() }
         guard !isDisabled else { return .passThrough }
-        if carriesHDR10Plus {
+        if carriesHDR10Plus, external == nil || !externalTakesHDR10Plus {   // MovieCollector patch (change 3)
             disable(reason: "HDR10+ metadata in the stream (the display would map the mapped picture again)",
                     cause: .hdr10Plus)
             return .passThrough
