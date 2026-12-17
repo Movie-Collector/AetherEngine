@@ -1,4 +1,4 @@
-# AetherEngine 7.78.0, vendored with two patches
+# AetherEngine 7.78.0, vendored with three patches
 
 Upstream: <https://github.com/superuser404notfound/AetherEngine>, tag `7.78.0`
 (`be269bb8`), LGPL-3.0 with the App Store exception (`LICENSE`). Copied with
@@ -35,12 +35,27 @@ Changes from upstream:
    for "MovieCollector patch (change 3)". MCPlayback's `MCToneMap` (dynamic tone
    mapping ported from libplacebo) is the processor.
 
+4. Annex B HEVC on the software host's VideoToolbox decoder (MPEG-TS, every
+   Blu-ray m2ts), new `Video/AnnexBHardwareDecode.swift`. The engine classed
+   Annex B extradata unclassifiable and decoded such a stream with libavcodec
+   on the CPU: a 4K UHD disc ran at 16 to 18 fps at 250-385 % CPU on an Apple
+   TV 4K. `SoftwarePlaybackHost` now installs an `hvcC` built from the Annex B
+   parameter sets (`VideoConfigRecord.fromAnnexB`) as the stream's extradata
+   when VideoToolbox opens a hardware session for it (and sets
+   `bits_per_raw_sample` from it when the probe left it unset), and
+   `HardwareVideoDecoder.decode` rewrites each Annex B packet to 4-byte
+   length-prefixed NALs (`AnnexBSampleConverter`), keeping the in-band
+   parameter sets. Measured after: 24 fps, about 50 % CPU, no drops. Not for
+   the dual-layer decoder. Look for "MovieCollector patch (change 4)".
+
 The tests for change 2 are in
 `Packages/MCPlayback/Tests/MCPlaybackTests/HDR10StaticMetadataTests.swift`, for
-change 3 in `Packages/MCPlayback/Tests/MCPlaybackTests/FrameProcessorRouteTests.swift`.
+change 3 in `Packages/MCPlayback/Tests/MCPlaybackTests/FrameProcessorRouteTests.swift`
+and `PictureSetupTests.swift`, for change 4 in `AnnexBHardwareDecodeTests.swift`
+(set `MC_ANNEXB_TS` to an HEVC MPEG-TS clip for the decode test).
 
 To move to a newer engine, take the new tag the same way and re-apply changes 2
-and 3, unless upstream has taken them. Then drop the vendored copy and go back to
+to 4, unless upstream has taken them. Then drop the vendored copy and go back to
 `.package(url:exact:)`.
 
 ## Upstream issue / PR text
