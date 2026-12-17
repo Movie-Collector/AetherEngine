@@ -2252,6 +2252,7 @@ extension AetherEngine {
             sessionPlan: sourceVideoProcessingPlan, optionOn: loadedOptions.videoProcessing != nil,
             disabled: sourceVideoProcessingDisabled)
         host.videoProcessingPlan = processingRebuild.plan
+        host.videoFrameProcessor = loadedOptions.videoProcessing?.frameProcessor   // MovieCollector patch (change 3)
         host.elType = elType ?? sourceElType
         host.objectAudioRendering = loadedOptions.objectAudioRendering
         host.rendersDTSXObjectAudio = loadedOptions.rendersDTSXObjectAudio

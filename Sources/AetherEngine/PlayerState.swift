@@ -2338,8 +2338,19 @@ public struct VideoProcessingOptions: Sendable, Equatable {
     /// not tone map a second time. A title whose source peak is at or below it is not processed.
     public var targetPeakNits: Double
 
-    public init(targetPeakNits: Double) {
+    /// MovieCollector patch (PATCHES.md, change 3): the app's own stage, run on each frame instead of the
+    /// engine's BT.2390 curve. With one set, a source that declares no HDR10 metadata, or a peak at or below
+    /// the target, still takes the route: the processor measures the frames itself.
+    public var frameProcessor: (any VideoFrameProcessor)?
+
+    public init(targetPeakNits: Double, frameProcessor: (any VideoFrameProcessor)? = nil) {
         self.targetPeakNits = targetPeakNits
+        self.frameProcessor = frameProcessor
+    }
+
+    public static func == (lhs: VideoProcessingOptions, rhs: VideoProcessingOptions) -> Bool {
+        lhs.targetPeakNits == rhs.targetPeakNits
+            && lhs.frameProcessor.map(ObjectIdentifier.init) == rhs.frameProcessor.map(ObjectIdentifier.init)
     }
 }
 

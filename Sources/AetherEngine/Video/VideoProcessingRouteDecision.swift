@@ -51,6 +51,24 @@ enum VideoProcessingRouteDecision: Equatable {
         guard isPQ else { return .notTaken(.notHDR10) }
         guard !carriesHDR10Plus else { return .notTaken(.hdr10Plus) }
         guard displayTakesHDR10 else { return .notTaken(.displayNotHDR10) }
+        // MovieCollector patch (change 3): an app processor measures the frames itself, so missing or low
+        // declared metadata does not keep it off. The plan's curve then only feeds the status and logs.
+        if options.frameProcessor != nil {
+            let source = declared ?? HDR10StaticMetadata(maxCLL: 0, maxFALL: 0, masteringPeakNits: 0, masteringMinNits: 0)
+            let peak = ToneMapSourcePeak.choose(masteringPeakNits: source.masteringPeakNits, maxCLL: source.maxCLL)
+                ?? (1000, .mastering)
+            guard let curve = BT2390ToneCurve(sourcePeakNits: min(max(peak.nits, options.targetPeakNits * 1.01), 10_000),
+                                              targetPeakNits: options.targetPeakNits)
+            else { return .notTaken(.targetTooLow(sourcePeakNits: peak.nits, targetPeakNits: options.targetPeakNits)) }
+            guard isFourTwoZero else { return .notTaken(.notFourTwoZero) }
+            guard width > 0, height > 0 else { return .notTaken(.geometryUnknown) }
+            guard !wirelessAirPlayRoute else { return .notTaken(.wirelessAirPlayRoute) }
+            guard !demuxedAudioLive else { return .notTaken(.demuxedAudioLive) }
+            let plan = VideoProcessingPlan(width: width, height: height, source: source, sourcePeak: peak.from,
+                                           curve: curve)
+            guard !stageFailedEarlier(plan) else { return .notTaken(.stageFailedEarlier) }
+            return .taken(plan)
+        }
         guard let declared,
               let peak = ToneMapSourcePeak.choose(masteringPeakNits: declared.masteringPeakNits,
                                                   maxCLL: declared.maxCLL)

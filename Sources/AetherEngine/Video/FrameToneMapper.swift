@@ -104,8 +104,13 @@ final class FrameToneMapper: @unchecked Sendable {
         set { processLock.lock(); _forcedCommandBufferError = newValue; processLock.unlock() }
     }
 
-    init(plan: VideoProcessingPlan, frameInterval: Double, device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
+    /// MovieCollector patch (change 3): the app's stage, which then encodes every frame in place of the chain.
+    private let external: (any VideoFrameProcessor)?
+
+    init(plan: VideoProcessingPlan, frameInterval: Double, external: (any VideoFrameProcessor)? = nil,
+         device: MTLDevice? = MTLCreateSystemDefaultDevice()) {
         self.plan = plan
+        self.external = external
         self.device = device
         queue = device?.makeCommandQueue()
         configuredInterval = frameInterval
@@ -160,6 +165,9 @@ final class FrameToneMapper: @unchecked Sendable {
             contentLightLevel: CVBufferCopyAttachment(input, kCVImageBufferContentLightLevelInfoKey, nil) as? Data)
             ?? plan.source
 
+        if let external {
+            return beginExternal(external, input, picture: picture, pts: pts, source: source)
+        }
         do {
             guard let built = try chain(for: source, width: picture.width, height: picture.height) else {
                 return .passThrough
@@ -169,6 +177,36 @@ final class FrameToneMapper: @unchecked Sendable {
             lastPassThroughNote = nil
             let delivered = UncheckedSendable(output)
             let status = built.status
+            return .gpu(work) { [weak self] holdMs in
+                self?.complete(work, output: delivered.value, status: status, holdMs: holdMs)
+            }
+        } catch {
+            recordFailure(error)
+            return .passThrough
+        }
+    }
+
+    /// MovieCollector patch (change 3): one frame through the app's processor, under the same failure and
+    /// budget rules. Called with `processLock` held.
+    private func beginExternal(_ processor: any VideoFrameProcessor, _ input: CVPixelBuffer,
+                               picture: FrameUpscaler.PictureRegion, pts: CMTime,
+                               source: HDR10StaticMetadata) -> PipelinedFrameStage.Begun {
+        do {
+            let rect = CGRect(x: picture.x, y: picture.y, width: picture.width, height: picture.height)
+            guard let frame = try processor.encode(input, picture: rect, pts: pts,
+                                                   source: VideoFrameSourceMetadata(source)) else {
+                notePassThrough("the frame processor passed the frame through")
+                return .passThrough
+            }
+            let retained = frame.retained
+            frame.commandBuffer.addCompletedHandler { _ in withExtendedLifetime(retained) {} }
+            let work = EncodedGPUWork(commandBuffer: frame.commandBuffer, textures: nil) { status, error in
+                FrameToneMapperExternalFailure(status: status, underlying: error)
+            }
+            lastPassThroughNote = nil
+            let delivered = UncheckedSendable(frame.output)
+            let status = VideoProcessingStatus(stages: [.toneMap], sourcePeakNits: plan.curve.sourcePeakNits,
+                                               sourcePeak: plan.sourcePeak, targetPeakNits: plan.curve.targetPeakNits)
             return .gpu(work) { [weak self] holdMs in
                 self?.complete(work, output: delivered.value, status: status, holdMs: holdMs)
             }
@@ -293,6 +331,12 @@ final class FrameToneMapper: @unchecked Sendable {
                        category: .swPlayback)
         handler?(.disabled(reason: reason, cause: cause, stats: stats))
     }
+}
+
+struct FrameToneMapperExternalFailure: GPUStageFailure, CustomStringConvertible {
+    let status: MTLCommandBufferStatus
+    let underlying: Error?
+    var description: String { "frame processor command buffer \(status.rawValue): \(underlying.map { "\($0)" } ?? "no error")" }
 }
 
 enum FrameToneMapperError: Error, CustomStringConvertible {

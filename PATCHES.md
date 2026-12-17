@@ -1,4 +1,4 @@
-# AetherEngine 7.78.0, vendored with one patch
+# AetherEngine 7.78.0, vendored with two patches
 
 Upstream: <https://github.com/superuser404notfound/AetherEngine>, tag `7.78.0`
 (`be269bb8`), LGPL-3.0 with the App Store exception (`LICENSE`). Copied with
@@ -15,11 +15,26 @@ Changes from upstream:
    and one call in `HLSVideoEngine.swift`, after the framing probe in the VOD
    load (look for "MovieCollector patch").
 
-The tests for the patch are in
-`Packages/MCPlayback/Tests/MCPlaybackTests/HDR10StaticMetadataTests.swift`.
+3. An app-supplied frame processor for the picture processing route (#957):
+   `VideoProcessingOptions.frameProcessor` (`PlayerState.swift`), the public
+   `VideoFrameProcessor` protocol (`Video/VideoFrameProcessor.swift`, new), and
+   the plumbing that hands it each frame in place of the built-in BT.2390 chain:
+   `FrameToneMapper.beginExternal`, `SoftwarePlaybackHost.videoFrameProcessor`
+   (set in `AetherEngine+Loading.swift`). With a processor set,
+   `VideoProcessingRouteDecision.decide` also takes a source that declares no
+   HDR10 metadata, or a peak at or below the target, because the processor
+   measures the frames itself. Everything else about the route stays the
+   engine's: HDR10 only (no Dolby Vision, no HDR10+), an HDR panel, the
+   two-frames-in-flight pipeline, and the failure and frame-budget rules. Look
+   for "MovieCollector patch (change 3)". MCPlayback's `MCToneMap` (dynamic tone
+   mapping ported from libplacebo) is the processor.
 
-To move to a newer engine, take the new tag the same way and re-apply change 2,
-unless upstream has taken it. Then drop the vendored copy and go back to
+The tests for change 2 are in
+`Packages/MCPlayback/Tests/MCPlaybackTests/HDR10StaticMetadataTests.swift`, for
+change 3 in `Packages/MCPlayback/Tests/MCPlaybackTests/FrameProcessorRouteTests.swift`.
+
+To move to a newer engine, take the new tag the same way and re-apply changes 2
+and 3, unless upstream has taken them. Then drop the vendored copy and go back to
 `.package(url:exact:)`.
 
 ## Upstream issue / PR text
