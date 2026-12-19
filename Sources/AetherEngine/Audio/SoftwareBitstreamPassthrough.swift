@@ -15,6 +15,9 @@ import AetherLibavutil
 final class SoftwareBitstreamPassthrough: SoftwareAudioProducing, @unchecked Sendable {
 
     let codec: SpdifMuxer.Codec
+    #if DEBUG
+    let trueHDTransportTest: TrueHDTransportTest?
+    #endif
     let outputSampleRate: Int
     private let sourceSampleRate: Int
 
@@ -41,6 +44,9 @@ final class SoftwareBitstreamPassthrough: SoftwareAudioProducing, @unchecked Sen
         let rate = Int(par.pointee.sample_rate)
         guard Self.carries(codec, sourceSampleRate: rate) else { throw AudioDecoderError.noCodecParameters }
         self.codec = codec
+        #if DEBUG
+        trueHDTransportTest = codec == .trueHD ? TrueHDTransportTest() : nil
+        #endif
         self.muxer = try SpdifMuxer(codec: codec, codecpar: par)
         self.outputSampleRate = muxer.outputSampleRate
         self.sourceSampleRate = rate
@@ -97,6 +103,9 @@ final class SoftwareBitstreamPassthrough: SoftwareAudioProducing, @unchecked Sen
         do {
             bytes = try muxer.write(packet)
         } catch {
+            #if DEBUG
+            trueHDTransportTest?.recordError()
+            #endif
             if !loggedPackError {
                 loggedPackError = true
                 EngineLog.emit("[Passthrough] \(codec) frame not packed (\(error)), dropped", category: .swPlayback)
@@ -119,6 +128,10 @@ final class SoftwareBitstreamPassthrough: SoftwareAudioProducing, @unchecked Sen
             } else {
                 bytes = [UInt8](repeating: 0, count: bytes.count)
             }
+        } else {
+            #if DEBUG
+            trueHDTransportTest?.prepare(&bytes)
+            #endif
         }
         // Stamped in output frames, each burst exactly where the last one ended. Stamps rounded from the
         // container's clock land a frame early or late now and then, and the renderer closes such a gap
