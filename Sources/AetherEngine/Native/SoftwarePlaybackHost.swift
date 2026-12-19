@@ -1636,6 +1636,14 @@ final class SoftwarePlaybackHost {
             guard !stopRequested else { return }
         }
 
+        // MovieCollector patch (change 4): Annex B HEVC (Blu-ray m2ts) gets an hvcC VideoToolbox can open, so
+        // the verdict below picks the hardware decoder, which converts its packets (`AnnexBHardwareDecode`).
+        if let codecpar = vStream.pointee.codecpar, !Self.shouldUseDualLayerDecoder(dvProfile: configuredDVProfile ?? AetherEngine.dvProfile(stream: vStream), elType: elType,
+                                                                                 preferDualLayerDolbyVision: preferDualLayerDolbyVision,
+                                                                                 dolbyVisionHandling: dolbyVisionHandling) {
+            _ = AnnexBHardwareDecode.installRecordIfHardwareDecodes(codecpar)
+        }
+
         // VP9 tries a hardware session with a software fallback at open. HEVC uses VideoToolbox
         // only when the probe proves that this exact format opens a hardware session;
         // everything else -> libavcodec. Replace wholesale to prevent state bleed. #2: HardwareVideoDecoder

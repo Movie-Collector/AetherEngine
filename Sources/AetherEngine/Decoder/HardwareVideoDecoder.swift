@@ -718,6 +718,12 @@ final class HardwareVideoDecoder: VideoDecodingPipeline, @unchecked Sendable {
     // MARK: - Decode
 
     func decode(packet: UnsafeMutablePointer<AVPacket>, epoch: UInt64? = nil) {
+        // MovieCollector patch (change 4): an Annex B packet (MPEG-TS) becomes length-prefixed NALs first, so
+        // the scans below and VideoToolbox read the framing the hvcC says (`AnnexBHardwareDecode`).
+        if streamCodecID == AV_CODEC_ID_HEVC, let data = packet.pointee.data, packet.pointee.size > 0,
+           AnnexBHardwareDecode.isAnnexBPacket(UnsafeRawBufferPointer(start: data, count: Int(packet.pointee.size))) {
+            _ = AnnexBSampleConverter.convertToLengthPrefixed(packet)
+        }
         if streamCodecID == AV_CODEC_ID_VP9, (packet.pointee.flags & AV_PKT_FLAG_KEY) != 0,
            let data = packet.pointee.data, packet.pointee.size > 0,
            let size = VideoToolboxVideoFormat.vp9KeyFrameSize(
