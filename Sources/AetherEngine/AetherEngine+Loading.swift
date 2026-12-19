@@ -2607,7 +2607,19 @@ extension AetherEngine {
         let processingRebuild = VideoProcessingRouteDecision.forRebuild(
             sessionPlan: sourceVideoProcessingPlan, optionOn: loadedOptions.videoProcessing != nil,
             disabled: sourceVideoProcessingDisabled)
-        host.videoProcessingPlan = processingRebuild.plan
+        // MovieCollector patch (change 3)
+        host.videoFrameProcessor = loadedOptions.videoProcessing?.processor(
+            isDolbyVision: sourceDVProfile != nil, carriesHDR10Plus: sourceCarriesHDR10PlusMetadata)
+        // A rebuild after strict output failed must never open an
+        // unprocessed path while the projector is still in gamma mode.
+        if processingRebuild.status?.disabledReason != nil, host.videoFrameProcessor?.requiresMappedFrames == true {
+            host.videoProcessingPlan = sourceVideoProcessingPlan
+        } else {
+            host.videoProcessingPlan = processingRebuild.plan
+        }
+        host.videoFrameProcessorTakesHDR10Plus = loadedOptions.videoProcessing?.acceptsHDR10PlusFrames(
+            presentsDolbyVisionBaseLayer: sourceDVProfile != nil && loadedOptions.dolbyVisionHandling == .baseLayerOnly
+        ) ?? true
         host.elType = elType ?? sourceElType
         host.objectAudioRendering = loadedOptions.objectAudioRendering
         host.bitstreamPassthrough = bitstreamPolicy

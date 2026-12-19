@@ -30,6 +30,7 @@ final class HardwareVideoDecoder: VideoDecodingPipeline, @unchecked Sendable {
     /// out, and leaves as that frame's `kCMSampleAttachmentKey_HDR10PlusPerFrameData`. Only a PQ
     /// stream is scanned; HDR10+ describes nothing else. Its own lock: the output callback must not
     /// take `lock` (see `decode`).
+    var level1Table: DolbyVisionLevel1Table?
     private var scansHDR10Plus = false
     private var hdr10PlusFraming = VideoNALFraming.lengthPrefixed(size: 4)
     private var seenHDR10Plus = false
@@ -856,6 +857,7 @@ final class HardwareVideoDecoder: VideoDecodingPipeline, @unchecked Sendable {
         }
         // Stored only for a packet that reaches VT (the drops above never output a frame), and before
         // the call, since VT may output synchronously.
+        level1Table?.store(packet, pts: pts, framing: hdr10PlusFraming)
         if let hdr10PlusPayload {
             hdr10PlusLock.lock()
             if hdr10PlusByPTS.count >= Self.hdr10PlusPendingLimit { hdr10PlusByPTS.removeAll() }
@@ -873,6 +875,7 @@ final class HardwareVideoDecoder: VideoDecodingPipeline, @unchecked Sendable {
         )
         // AE#739: permanent for this session. Still under the hold that fed it, so a rebuild cannot
         // land between the call and the verdict and have the new session condemned for the old one.
+        if decodeStatus != noErr { level1Table?.take(pts) }
         if decodeStatus != noErr, hdr10PlusPayload != nil {
             hdr10PlusLock.lock(); hdr10PlusByPTS.removeValue(forKey: HDR10PlusKey(pts)); hdr10PlusLock.unlock()
         }
@@ -925,6 +928,7 @@ final class HardwareVideoDecoder: VideoDecodingPipeline, @unchecked Sendable {
         VTDecompressionSessionFinishDelayedFrames(session)
         hdr10PlusLock.lock(); hdr10PlusByPTS.removeAll(); hdr10PlusLock.unlock()
         rpuTable.removeAll()
+        level1Table?.reset()
     }
 
     func close() {
@@ -1161,6 +1165,7 @@ final class HardwareVideoDecoder: VideoDecodingPipeline, @unchecked Sendable {
         }
         // The frame will never come out, so its side metadata must not wait for the table caps.
         if pts.isValid {
+            level1Table?.take(pts)
             hdr10PlusLock.lock(); hdr10PlusByPTS.removeValue(forKey: HDR10PlusKey(pts)); hdr10PlusLock.unlock()
             if attachesAV1DolbyVisionRPU { rpuTable.discard(for: pts) }
         }

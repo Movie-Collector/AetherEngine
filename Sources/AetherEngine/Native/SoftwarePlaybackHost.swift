@@ -252,6 +252,10 @@ final class SoftwarePlaybackHost {
 
     /// #957: set by the load before `load(demuxer:...)`; non-nil runs the picture processing on every decoded frame.
     var videoProcessingPlan: VideoProcessingPlan?
+    /// MovieCollector patch (change 3): the app's stage for `videoProcessingPlan`, nil for the built-in one.
+    var videoFrameProcessor: (any VideoFrameProcessor)?
+    /// MovieCollector patch (change 3): whether it keeps on when HDR10+ shows up mid-stream.
+    var videoFrameProcessorTakesHDR10Plus = true
 
     /// The stage built for the current processing plan (a `FrameToneMapper`), nil when none was. Typed
     /// loosely for the same reason as `frameUpscaler`.
@@ -1472,11 +1476,19 @@ final class SoftwarePlaybackHost {
             #if !targetEnvironment(simulator)
             if #available(tvOS 26, iOS 26, macOS 26, visionOS 26, *) {
                 let interval = frameRate.flatMap { $0.isFinite && $0 > 0 ? 1 / $0 : nil } ?? 1.0 / 25
-                let stage = FrameToneMapper(plan: plan, frameInterval: interval)
+                let stage = FrameToneMapper(plan: plan, frameInterval: interval, external: videoFrameProcessor,
+                                            externalTakesHDR10Plus: videoFrameProcessorTakesHDR10Plus)
                 frameToneMapper = stage
+                // MovieCollector patch 3. No RPU scanning for native playback, HDR10 or V1.
+                let useL1 = dolbyVisionHandling == .baseLayerOnly && configuredDVProfile != nil
+                    && videoFrameProcessor?.wantsDolbyVisionLevel1 == true
+                let table = useL1 ? DolbyVisionLevel1Table() : nil
+                (decoder as? HardwareVideoDecoder)?.level1Table = table
+                (decoder as? SoftwareVideoDecoder)?.level1Table = table
                 let strips = stripsHDR10Plus
-                let pipeline = makeFramePipeline(handler) { buffer, pts, hdr10Plus in
-                    stage.begin(buffer, pts: pts, carriesHDR10Plus: hdr10Plus != nil && !strips)
+                videoFrameProcessor?.resetFrameHistory()
+                let pipeline = makeFramePipeline(handler, passThroughCopy: stage.fallback) { buffer, pts, hdr10Plus in
+                    stage.begin(buffer, pts: pts, carriesHDR10Plus: hdr10Plus != nil && !strips, level1: table?.take(pts))
                 }
                 framePipeline = pipeline
                 return pipeline.frameHandler
@@ -2885,6 +2897,8 @@ final class SoftwarePlaybackHost {
         #endif
         videoDecoder.flush()
         settleFramePipeline()
+        // Explicit seek includes sub-second moves within the same shot.
+        videoFrameProcessor?.resetFrameHistory()
         audioDecoder?.flush()
         // Hold the last frame through the seek (don't blank the display) so the viewer sees the previous
         // frame until the post-seek frame decodes, instead of a black flash (issue #90). Stop/teardown and

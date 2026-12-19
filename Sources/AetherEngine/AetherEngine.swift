@@ -775,7 +775,8 @@ public final class AetherEngine: ObservableObject {
     /// A HDR10+ (ST 2094-40) T.35 payload was seen in this session's video, whatever the source's format.
     /// `sourceVideoFormat` records it only for an HDR10 source, so a Dolby Vision source carrying both kinds
     /// of dynamic metadata would otherwise lose it the moment a late panel proof republishes the label.
-    var sourceCarriesHDR10PlusMetadata = false
+    // MovieCollector: let Picture offer HDR10+ on hybrids while the active label is Dolby Vision.
+    @Published public internal(set) var sourceCarriesHDR10PlusMetadata = false
 
     /// AE#461: base-layer signal compatibility ID from the same dvcC/dvvC record as `sourceDVProfile`
     /// (0 = IPT-only, no compatible base layer). Kept because a decode-path correction has to decide
@@ -6135,6 +6136,15 @@ public final class AetherEngine: ObservableObject {
                 detectedDVProfileNum = detectedDVConfig?.profile
                 detectedDVBLCompatIDNum = detectedDVConfig?.blCompatID
                 detectedCodecID = stream.pointee.codecpar.pointee.codec_id
+                // MovieCollector patch 3. A stored base-layer preference must not strip Dolby
+                // Vision from an incompatible source before the app receives the probe.
+                if detectedFormat == .dolbyVision, options.dolbyVisionHandling == .baseLayerOnly,
+                   options.videoProcessing?.processesDolbyVisionBaseLayer == true,
+                   detectedCodecID != AV_CODEC_ID_HEVC || !VideoStreamFormat(codecpar: stream.pointee.codecpar)
+                    .supportsHDR10Base(profile: detectedDVProfileNum, compatibility: detectedDVBLCompatIDNum) {
+                    options.dolbyVisionHandling = .automatic
+                    loadedOptions.dolbyVisionHandling = .automatic
+                }
                 // `.baseLayerOnly`: the clamp reads a table with Dolby Vision left unclaimed, so the
                 // source resolves to the HDR10 / HLG its base layer is, the criteria ask for hvc1, and
                 // the served route (same predicate, `CodecRoutePolicy`) agrees. A source with no base
@@ -7250,7 +7260,7 @@ public final class AetherEngine: ObservableObject {
             : videoProcessingRouteDecision(
                 options: options,
                 videoStream: probeOpened ? probe.stream(at: probe.videoStreamIndex) : nil,
-                dvProfile: detectedDVProfileNum,
+                dvProfile: detectedDVProfileNum, presentsDolbyVisionBaseLayer: presentsDolbyVisionBaseLayer,
                 displayTakesHDR10: Self.videoProcessingDisplayTakesHDR10(
                     effectiveFormat: effectiveFormat, panelRoutingSettled: panelRoutingSettled,
                     routingPanelHDR: routingPanelHDR),

@@ -1966,6 +1966,13 @@ public struct SourceProbe: Sendable {
     /// base, 2 = SDR, 4 = HLG, 6 = Blu-ray HDR10 (Profile 7), 0 = no compatible base layer. nil without a
     /// record. The same value a loaded session publishes as `sourceDVBLCompatID`.
     public let dvBLCompatID: Int?
+
+    /// MovieCollector patch 3. Only offer the HDR10 mapper for a compatible HEVC base.
+    /// Profile 8 also includes SDR and HLG. Its compatibility ID must explicitly say HDR10.
+    public var hasHDR10DolbyVisionBase: Bool {
+        isDolbyVision && videoCodecName == "hevc" &&
+            videoStreamFormat?.supportsHDR10Base(profile: dvProfile, compatibility: dvBLCompatID) == true
+    }
     /// Container libavformat opened ("matroska,webm", "mov,mp4,m4a,3gp,3g2,mj2", "mpegts"), read from what
     /// the bytes are, not from the file extension (AE#1032). The same string a loaded session publishes as
     /// `sourceContainerFormat`. nil when libavformat reports no name.
@@ -2011,6 +2018,8 @@ public struct SourceProbe: Sendable {
     /// "no enhancement layer". An enhancement layer on its own track or PID is out of scope, as it is
     /// for `AetherEngine.probeDolbyVisionEnhancementLayer(url:options:)`.
     public internal(set) var dolbyVisionEnhancementLayer: DolbyVisionEnhancementLayer?
+    /// Confirmed by the opt-in packet inspection only. False means unobserved.
+    public internal(set) var observedDolbyVisionLevel1 = false
     /// Settable inside the module so `probeDetectingAtmos` can enrich one track without rebuilding the struct field by field.
     public internal(set) var audioTracks: [TrackInfo]
     /// Includes both text and bitmap (PGS / DVB) variants.
@@ -2744,8 +2753,46 @@ public struct VideoProcessingOptions: Sendable, Equatable {
     /// not tone map a second time. A title whose source peak is at or below it is not processed.
     public var targetPeakNits: Double
 
-    public init(targetPeakNits: Double) {
+    /// MovieCollector patch (PATCHES.md, change 3): the app's own stage, run on each frame instead of the
+    /// engine's BT.2390 curve. With one set, a source that declares no HDR10 metadata, or a peak at or below
+    /// the target, still takes the route: the processor measures the frames itself.
+    public var frameProcessor: (any VideoFrameProcessor)?
+
+    /// MovieCollector patch (change 3): per-format overrides selected after probing.
+    public var hdr10FrameProcessor: (any VideoFrameProcessor)?
+    public var dolbyVisionBaseFrameProcessor: (any VideoFrameProcessor)?
+
+    public func processor(isDolbyVision: Bool, carriesHDR10Plus: Bool) -> (any VideoFrameProcessor)? {
+        if isDolbyVision { return dolbyVisionBaseFrameProcessor ?? frameProcessor }
+        if carriesHDR10Plus { return frameProcessor }
+        return hdr10FrameProcessor ?? frameProcessor
+    }
+
+    /// Which sources the frame processor takes (change 3), so a host can choose per kind before it knows
+    /// the kind: plain HDR10, HDR10+, and the HDR10 base layer of a Dolby Vision source presented with
+    /// `dolbyVisionHandling = .baseLayerOnly`. A kind left out keeps its usual route. Without a frame
+    /// processor these are ignored (the engine's own stage takes plain HDR10 only).
+    public var processesHDR10: Bool = true
+    public var processesHDR10Plus: Bool = true
+    public var processesDolbyVisionBaseLayer: Bool = true
+
+    /// Match the route decision when HDR10+ metadata first appears mid-stream on a hybrid title.
+    public func acceptsHDR10PlusFrames(presentsDolbyVisionBaseLayer: Bool) -> Bool {
+        presentsDolbyVisionBaseLayer ? processesDolbyVisionBaseLayer : processesHDR10Plus
+    }
+
+    public init(targetPeakNits: Double, frameProcessor: (any VideoFrameProcessor)? = nil) {
         self.targetPeakNits = targetPeakNits
+        self.frameProcessor = frameProcessor
+    }
+
+    public static func == (lhs: VideoProcessingOptions, rhs: VideoProcessingOptions) -> Bool {
+        lhs.targetPeakNits == rhs.targetPeakNits
+            && lhs.frameProcessor.map(ObjectIdentifier.init) == rhs.frameProcessor.map(ObjectIdentifier.init)
+            && lhs.hdr10FrameProcessor.map(ObjectIdentifier.init) == rhs.hdr10FrameProcessor.map(ObjectIdentifier.init)
+            && lhs.dolbyVisionBaseFrameProcessor.map(ObjectIdentifier.init) == rhs.dolbyVisionBaseFrameProcessor.map(ObjectIdentifier.init)
+            && lhs.processesHDR10 == rhs.processesHDR10 && lhs.processesHDR10Plus == rhs.processesHDR10Plus
+            && lhs.processesDolbyVisionBaseLayer == rhs.processesDolbyVisionBaseLayer
     }
 }
 

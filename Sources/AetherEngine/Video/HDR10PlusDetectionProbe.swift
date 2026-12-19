@@ -119,6 +119,9 @@ public struct ProbeDetail: OptionSet, Sendable {
     /// budget as `.hdr10Plus`, and only when the container declares Profile 7; any other source reads no
     /// packet for it. See `SourceProbe.dolbyVisionEnhancementLayer`.
     public static let dolbyVisionEnhancementLayer = ProbeDetail(rawValue: 1 << 3)
+
+    /// Look for a valid L1 block on a compatible HEVC base without opening a decoder.
+    public static let dolbyVisionLevel1 = ProbeDetail(rawValue: 1 << 4)
 }
 
 extension AetherEngine {
@@ -183,7 +186,7 @@ extension AetherEngine {
         targets: ProbeDetail = .hdr10Plus,
         now: () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }
     ) -> HDR10PlusDetectionOutcome {
-        var targets = targets.intersection([.hdr10Plus, .hdrVivid, .dolbyVisionEnhancementLayer])
+        var targets = targets.intersection([.hdr10Plus, .hdrVivid, .dolbyVisionEnhancementLayer, .dolbyVisionLevel1])
         guard videoIndex >= 0, let stream = demuxer.stream(at: videoIndex),
               let codecpar = stream.pointee.codecpar,
               codecpar.pointee.codec_type == AVMEDIA_TYPE_VIDEO else {
@@ -215,7 +218,7 @@ extension AetherEngine {
                 enhancementLayer: enhancementLayer)
         }
         let fuse = Self.hdr10PlusForeignPacketFuse(maxPackets: options.maxPackets)
-        let rpuFraming = targets.contains(.dolbyVisionEnhancementLayer)
+        let rpuFraming = !targets.isDisjoint(with: [.dolbyVisionEnhancementLayer, .dolbyVisionLevel1])
             ? A53SEIParser.nalFraming(
                 codec: .hevc, extradata: codecpar.pointee.extradata, size: Int(codecpar.pointee.extradata_size))
             : .lengthPrefixed(size: 4)
@@ -264,6 +267,11 @@ extension AetherEngine {
                 if targets.contains(.hdrVivid), !found.contains(.hdrVivid),
                    HDRVividMetadataScan.packetCarriesHDRVivid(pkt, codecParameters: codecpar) {
                     found.insert(.hdrVivid)
+                }
+                if targets.contains(.dolbyVisionLevel1), !found.contains(.dolbyVisionLevel1),
+                   let data = pkt.pointee.data,
+                   DolbyVisionLevel1.read(data, size: Int(packetBytes), framing: rpuFraming) != nil {
+                    found.insert(.dolbyVisionLevel1)
                 }
                 if targets.contains(.dolbyVisionEnhancementLayer), !found.contains(.dolbyVisionEnhancementLayer) {
                     if let layer = DoviRpuConverter.enhancementLayerType(pkt, framing: rpuFraming)

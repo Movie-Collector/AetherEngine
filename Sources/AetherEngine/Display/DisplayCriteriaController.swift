@@ -943,12 +943,16 @@ final class DisplayCriteriaController {
         }
 
         // HDR sources attach BT.2020 + transfer + matrix extensions; SDR carries only codec + rate so Match Frame Rate can engage without Match Dynamic Range (DrHurt #4: previously early-returned for SDR and Match Frame Rate never fired).
-        let isHDR = (format != .sdr)
+        // MovieCollector experiment: `debug.toneMapSDR` asks the panel for SDR in BT.2020 (the tone mapper
+        // writes SDR BT.2020 frames), to see what tvOS sends over HDMI for it.
+        let sdr2020 = format != .sdr && UserDefaults.standard.bool(forKey: "debug.toneMapSDR")
+        let isHDR = (format != .sdr) && !sdr2020
         // Codec FourCC drives the HDMI mode: 'hvc1' -> HDR10/HLG, 'dvh1' -> Dolby Vision. Using HEVC for a DV source kept DrHurt's Philips panel in HDR10 instead of DV (P8 MKV). ref: Jellyfin #16179, KSPlayer #633.
         let dvh1: FourCharCode = 0x64766831
-        let codecType: CMVideoCodecType = codecTag ?? (format == .dolbyVision ? dvh1 : kCMVideoCodecType_HEVC)
+        let codecType: CMVideoCodecType = sdr2020 ? kCMVideoCodecType_HEVC
+            : codecTag ?? (format == .dolbyVision ? dvh1 : kCMVideoCodecType_HEVC)
         let effectiveRate = Float(frameRate ?? 24.0)
-        let hasExtensions = isHDR && !omitColorExtensions
+        let hasExtensions = (isHDR || sdr2020) && !omitColorExtensions
 
         // #133: skip the panel write when these criteria are already active. Re-writing identical criteria
         // triggers a redundant mode switch that, on unobservable-DV panels, sticks isDisplayModeSwitchInProgress
@@ -993,10 +997,11 @@ final class DisplayCriteriaController {
             return .unchanged
         }
 
-        let transferFunction: CFString = switch format {
+        let hdrTransfer: CFString = switch format {
         case .hlg: kCVImageBufferTransferFunction_ITU_R_2100_HLG
         default:   kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ
         }
+        let transferFunction = sdr2020 ? kCVImageBufferTransferFunction_ITU_R_2020 : hdrTransfer
         let extensions: NSDictionary? = hasExtensions ? [
             kCMFormatDescriptionExtension_ColorPrimaries: kCVImageBufferColorPrimaries_ITU_R_2020,
             kCMFormatDescriptionExtension_TransferFunction: transferFunction,

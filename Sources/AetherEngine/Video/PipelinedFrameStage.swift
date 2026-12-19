@@ -255,7 +255,8 @@ final class PipelinedFrameStage: @unchecked Sendable {
         // slot without reaching the renderer.
         if !entry.dropped, isCurrent(entry.generation),
            let buffer = entry.output ?? passThroughCopy(entry.original) {
-            deliver(buffer, entry.pts, entry.hdr10Plus)
+            // MovieCollector patch (change 3): the source HDR10+ metadata only describes the original.
+            deliver(buffer, entry.pts, entry.output == nil ? entry.hdr10Plus : nil)
         }
         // Nothing reads the original after this: a closure that still holds the entry must not keep it.
         entry.hold = nil

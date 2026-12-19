@@ -18,6 +18,8 @@ final class SoftwareVideoDecoder: VideoDecodingPipeline, @unchecked Sendable {
     var onFrame: DecodedFrameHandler?
 
     /// Fires once (demux thread) on first HDR10+ side data; engine flips videoFormat to .hdr10Plus.
+    var level1Table: DolbyVisionLevel1Table?
+    private var level1Framing: VideoNALFraming = .annexB
     private var seenHDR10Plus = false
     var onFirstHDR10PlusDetected: (@Sendable () -> Void)?
     var onA53Captions: (@Sendable ([CCDataParser.CCTriplet], Double) -> Void)?
@@ -364,6 +366,7 @@ final class SoftwareVideoDecoder: VideoDecodingPipeline, @unchecked Sendable {
         }
 
         timeBase = stream.pointee.time_base
+        if level1Table != nil { level1Framing = SeparateDolbyVisionLayers.framing(of: stream) }
 
         // Container SAR fallback; see streamSAR. Frames usually carry their own (MPEG-2 seq header, from frame 1).
         //
@@ -622,6 +625,8 @@ final class SoftwareVideoDecoder: VideoDecodingPipeline, @unchecked Sendable {
         // happens first and the send never runs.
         if let epoch, epoch != _feedEpoch { lock.unlock(); return }
         guard let ctx = codecContext else { lock.unlock(); return }
+        level1Table?.store(packet, pts: SourceTimestampBounds.cmTime(ticks: packet.pointee.pts, timeBase: timeBase),
+                           framing: level1Framing)
         var sendStart = DispatchTime.now().uptimeNanoseconds
         var sendRet = avcodec_send_packet(ctx, packet)
         if deinterlacer.isActive { deinterlaceTiming.addDecode(ms: Self.elapsedMs(since: sendStart)) }
@@ -1030,6 +1035,7 @@ final class SoftwareVideoDecoder: VideoDecodingPipeline, @unchecked Sendable {
         if resetFilterGraph { deinterlacer.teardown() }
         deinterlaceTiming.noteDiscontinuity()
         rpuTable.removeAll()
+        level1Table?.reset()
         if let ctx = codecContext { avcodec_flush_buffers(ctx) }
         let pipeline = conversionPipeline
         lock.unlock()

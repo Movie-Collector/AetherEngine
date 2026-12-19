@@ -281,6 +281,9 @@ extension AetherEngine {
         if detecting.contains(.dolbyVisionEnhancementLayer), probe.dvProfile == 7 {
             dynamicTargets.insert(.dolbyVisionEnhancementLayer)
         }
+        if detecting.contains(.dolbyVisionLevel1), probe.hasHDR10DolbyVisionBase {
+            dynamicTargets.insert(.dolbyVisionLevel1)
+        }
         if !dynamicTargets.isEmpty {
             let outcome = Self.detectHDR10Plus(
                 demuxer: demuxer, videoIndex: demuxer.videoStreamIndex, options: hdr10PlusDetection,
@@ -293,6 +296,7 @@ extension AetherEngine {
                 probe.carriesHDRVividMetadata = true
             }
             probe.dolbyVisionEnhancementLayer = outcome.enhancementLayer
+            probe.observedDolbyVisionLevel1 = outcome.found.contains(.dolbyVisionLevel1)
         }
 
         let targetIndex = Self.atmosDecodeTargetIndex(

@@ -21,6 +21,17 @@ public struct VideoStreamFormat: Sendable, Equatable {
     /// Codec profile as libavcodec names it ("Main 10", "High", "Main"), nil when undeclared.
     public let profile: String?
 
+    // MovieCollector patch 3. Use the same decision before the display handshake and in Picture.
+    func supportsHDR10Base(profile: Int?, compatibility: Int?) -> Bool {
+        guard bitDepth == 10, transfer == "smpte2084", range != "pc",
+              colorPrimaries == "bt2020", matrix == "bt2020nc" else { return false }
+        switch profile {
+        case 7: return compatibility == 6 || compatibility == 1 || compatibility == nil
+        case 8: return compatibility == 1
+        default: return false
+        }
+    }
+
     public init(pixelFormat: String?, bitDepth: Int?, colorPrimaries: String?, transfer: String?,
                 matrix: String?, range: String?, profile: String?) {
         self.pixelFormat = pixelFormat
