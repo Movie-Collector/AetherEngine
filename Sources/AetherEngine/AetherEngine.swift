@@ -6566,7 +6566,8 @@ public final class AetherEngine: ObservableObject {
                     // #124: a paused mount skips autostart; loadAudioNative's host.$isReady settles .paused.
                     if Self.loadPerformsAutostart(options) {
                         audioAVPlayerHost?.play()
-                        state = .playing
+                        // MovieCollector patch (PATCHES.md, change 7): not over an end reached during the load.
+                        if let next = Self.autostartState(from: state) { state = next }
                     }
                     startMemoryProbe()
                 } else {
@@ -6590,7 +6591,8 @@ public final class AetherEngine: ObservableObject {
                     // #124: a paused mount skips autostart; loadAudio's host.$isReady settles .paused.
                     if Self.loadPerformsAutostart(options) {
                         audioHost?.play()
-                        state = .playing
+                        // MovieCollector patch (PATCHES.md, change 7): not over an end reached during the load.
+                        if let next = Self.autostartState(from: state) { state = next }
                     }
                     startMemoryProbe()
                 }
@@ -7524,7 +7526,8 @@ public final class AetherEngine: ObservableObject {
                 // #124: a paused mount skips autostart; loadSoftware's host.$isReady settles .paused.
                 if Self.loadPerformsAutostart(options) {
                     softwareHost?.play()
-                    state = .playing
+                    // MovieCollector patch (PATCHES.md, change 7): not over an end reached during the load.
+                    if let next = Self.autostartState(from: state) { state = next }
                 } else {
                     // AE#973: the loops only ran on play(), so a paused mount (and every rebuild of a
                     // paused session, which mounts paused) never decoded the frame at the playhead.
@@ -7694,7 +7697,8 @@ public final class AetherEngine: ObservableObject {
                     } else {
                         nativeHost?.play()
                     }
-                    state = .playing
+                    // MovieCollector patch (PATCHES.md, change 7): not over an end reached during the load.
+                    if let next = Self.autostartState(from: state) { state = next }
                     // #227: a receiver that refuses the playlist it was handed neither fails the item nor
                     // reports a rejection, so the gate above cannot see it. Watch the clock instead.
                     armAirPlayProgressWatchdog(gen: gen, position: startPosition ?? 0)
@@ -8770,6 +8774,13 @@ public final class AetherEngine: ObservableObject {
         // #292: the SW/audio hosts carry that intent through their seek window now, so read it off
         // them instead of defaulting to `.playing`. Reporting playing over a host that landed paused
         // is half of what the #292 report describes. AVPlayer-backed audio keeps the default.
+        // MovieCollector patch (PATCHES.md, change 7): the item reached its end after this seek
+        // landed (a target in the last frames of a short item), and the host's end sink published
+        // `.ended`. That end stands: the transport below would cover it with `.paused` / `.playing`
+        // on a host whose end has already fired and will not fire again.
+        if state == .ended {
+            EngineLog.emit("[AetherEngine] seek to \(String(format: "%.2f", target))s: the item ended during the seek; .ended stands", category: .engine)
+        } else {
         if let nativeHost {
             reconcileNativeSeekTransport(host: nativeHost, isStarved: false)
         } else if !audioAVPlayerActive, let hostIsPlaying = softwareHost?.isPlaying ?? audioHost?.isPlaying {
@@ -8782,6 +8793,7 @@ public final class AetherEngine: ObservableObject {
         // `play()` can rewind + replay). `.ended` stays reserved for organic completion (#63).
         if let parked = Self.seekEndParkState(target: target, duration: duration, isLive: isLive) {
             state = parked
+        }
         }
         // #394 follow-up: the audio host writes the buffering level only on its own rebuffer edges, and a
         // starve that began inside the seek window carries no edge across the landing (on the way in the

@@ -15,6 +15,14 @@ extension AetherEngine {
         state == .ended && !isLive && hasVideoHost && !hasAudioOnlyHost
     }
 
+    /// Change 7: the state a load's autostart publishes after it started the host, or nil to keep
+    /// the current one. An item that ended during the load (a start position in the last frames of a
+    /// short item) has published `.ended` through the host's end sink, and the host will not report
+    /// that end again, so `.playing` over it would leave a session that never ends.
+    nonisolated static func autostartState(from current: PlaybackState) -> PlaybackState? {
+        current == .ended ? nil : .playing
+    }
+
     /// Change 6: what a seek out of `.ended` does once the public `seek(to:)` returns.
     enum SeekFromEndSettlement: Equatable {
         /// The seek landed on a stopped transport: play.
