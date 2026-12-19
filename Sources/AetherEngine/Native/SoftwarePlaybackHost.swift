@@ -6,6 +6,19 @@ import AetherLibavformat
 import AetherLibavcodec
 import AetherLibavutil
 
+#if os(macOS)
+/// MovieCollector patch 11. The stream and packet are borrowed for the call.
+/// Once accepted, only the demux queue feeds this track. The output owns its
+/// device and uses the video synchronizer's source clock, including pauses.
+@_spi(MovieCollector) public protocol MacTrueHDOutput: AnyObject, Sendable {
+    func accept(_ stream: UnsafeMutablePointer<AVStream>) -> Bool
+    func bindClock(_ clock: @escaping @Sendable () -> (Double, Float))
+    func consume(_ packet: UnsafeMutablePointer<AVPacket>, seconds: Double, generation: UInt64)
+    /// Adjust presentation of ordered video frames without disturbing the encoded audio.
+    func videoOffsetSeconds(at sourceSeconds: Double) -> Double
+}
+#endif
+
 /// Software-decode playback host (FFmpeg/dav1d pipeline): AV1 on Apple TV (no HW AV1 on tvOS), VP9.
 /// AVSampleBufferRenderSynchronizer is the master clock; display layer attached for A/V sync.
 /// Atmos: E-AC-3 JOC goes to the renderer compressed; TrueHD Atmos and DTS:X render to APAC when
@@ -379,6 +392,9 @@ final class SoftwarePlaybackHost {
     /// AE#923: whether the producer this host built carries `audioShaping`.
     private(set) var audioShapingApplied = false
     private var audioOutput: AudioOutput?
+    #if os(macOS)
+    var macTrueHDOutput: (any MacTrueHDOutput)?
+    #endif
     private var demuxer: Demuxer?
     /// AE#1249: the reader of a recording that is still being written, while it grows. The time timer
     /// republishes its duration; nil for every other source and once the recording is complete.
@@ -1857,7 +1873,21 @@ final class SoftwarePlaybackHost {
             self?.onA53Captions?(triplets, pts)
         }
 
-        if resolvedAudioIdx >= 0, let aStream = dem.stream(at: resolvedAudioIdx),
+        // MovieCollector patch 11. Keep video-only clock arming, with the selected
+        // stream still participating in demux and timestamp normalization.
+        var externalAudio = false
+        #if os(macOS)
+        if !isLive, resolvedAudioIdx >= 0, let stream = dem.stream(at: resolvedAudioIdx),
+           stream.pointee.codecpar?.pointee.codec_id == AV_CODEC_ID_TRUEHD,
+           stream.pointee.time_base.den > 0, stream.pointee.time_base.num > 0,
+           macTrueHDOutput?.accept(stream) == true {
+            externalAudio = true
+            audioStreamIndex = resolvedAudioIdx
+            let tb = stream.pointee.time_base
+            audioTimeBaseSeconds = Double(tb.num) / Double(tb.den)
+        }
+        #endif
+        if !externalAudio, resolvedAudioIdx >= 0, let aStream = dem.stream(at: resolvedAudioIdx),
            let acp = aStream.pointee.codecpar {
             // Live AAC the probe never filled (sample_rate=0): assume 48 kHz stereo AAC-LC so channel
             // negotiation and the published track are correct. The AudioDecoder otherwise recovers
@@ -1910,7 +1940,7 @@ final class SoftwarePlaybackHost {
         // AE#462: after the decoder has had its chance, whichever way the block above left it, so a
         // stream present but unusable (no codecpar) classifies as the drop it is rather than as a
         // source without audio.
-        self.audioDelivery = Self.audioDelivery(resolvedAudioIndex: resolvedAudioIdx,
+        self.audioDelivery = externalAudio ? .streamCopy : Self.audioDelivery(resolvedAudioIndex: resolvedAudioIdx,
                                                 decoderOpened: self.audioDecoder != nil,
                                                 sourceCarriesAudio: dem.firstAudioStreamIndexByType >= 0,
                                                 route: self.audioRoute)
@@ -1931,7 +1961,17 @@ final class SoftwarePlaybackHost {
         subtitleHeaderEventSink?(dem.subtitleTrackInfos())
 
         // AudioOutput owns the AVSampleBufferRenderSynchronizer (master clock). Created unconditionally: video-only previously got no clock (frozen frame, currentTime=0). Layer attached in play() after the engine hangs it in the view hierarchy (attaching free-floating fails FigVideoQueueRemote -12080 on tvOS 26+).
-        let audioOutput = AudioOutput()
+        let audioOutput = AudioOutput(attachAudioRenderer: !externalAudio)
+        #if os(macOS)
+        if externalAudio, let sink = macTrueHDOutput {
+            audioOutput.macTrueHDOutput = sink
+            renderer.setMovieSync(sink)
+            sink.bindClock { [weak audioOutput] in
+                guard let audioOutput else { return (0, 0) }
+                return (audioOutput.currentTimeSeconds, audioOutput.rate)
+            }
+        }
+        #endif
         self.audioOutput = audioOutput
         if case .bitstream = audioRoute { audioOutput.keepsBurstsAcrossPause = true }
         renderer.setTimeline(audioOutput.timeline)   // AE#395
@@ -5494,6 +5534,14 @@ final class SoftwarePlaybackHost {
                              rate: currentRate(), onClockAnchored: onClockAnchored)
                     markClockArmed()
                 }
+            } else if streamIdx == audioStreamIndex, audioDecoder == nil {
+                #if os(macOS)
+                if seekGeneration() == genBeforeRead, let sink = audioOutput?.macTrueHDOutput {
+                    let pts = packet.pointee.pts == Int64.min ? packet.pointee.dts : packet.pointee.pts
+                    sink.consume(packet, seconds: pts == Int64.min ? .nan : Double(pts) * audioTimeBaseSeconds,
+                                 generation: genBeforeRead)
+                }
+                #endif
             } else if subtitleStreamIndices.contains(streamIdx), let sink = subtitleTapSink() {
                 // #112 rework: hand embedded subtitle packets to the tap sink (copies the payload
                 // into the session's SubtitlePacketStore). The SW host applies no stream discard,

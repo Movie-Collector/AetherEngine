@@ -289,6 +289,17 @@ final class SampleBufferRenderer: @unchecked Sendable {
     /// frontier and the frame-time reports stay on the source axis. Guarded by `reorderLock`.
     private var _timeline: RendererTimeline?
 
+    #if os(macOS)
+    // MovieCollector patch 11. The offset only changes the final display timestamp.
+    // Packet timestamps, clock anchors, audio and the seek/reorder gates stay on source time.
+    private var movieSync: (any MacTrueHDOutput)?
+    func setMovieSync(_ output: any MacTrueHDOutput) {
+        reorderLock.lock()
+        movieSync = output
+        reorderLock.unlock()
+    }
+    #endif
+
     func setTimeline(_ timeline: RendererTimeline?) {
         reorderLock.lock()
         _timeline = timeline
@@ -1111,9 +1122,21 @@ final class SampleBufferRenderer: @unchecked Sendable {
         let outputBuffer = subtitleCompositor.composite(pixelBuffer, ptsSeconds: pts.seconds)
         reorderLock.lock()
         let timeline = _timeline
+        #if os(macOS)
+        let sync = movieSync
+        #endif
         reorderLock.unlock()
+        var displayPTS = timeline?.rendererTime(forSource: pts) ?? pts
+        #if os(macOS)
+        if let sync, pts.isNumeric {
+            let shift = sync.videoOffsetSeconds(at: pts.seconds)
+            if shift.isFinite && shift != 0 {
+                displayPTS = CMTimeAdd(displayPTS, CMTime(seconds: shift, preferredTimescale: 90_000))
+            }
+        }
+        #endif
         guard let sampleBuffer = createSampleBuffer(
-            from: outputBuffer, pts: timeline?.rendererTime(forSource: pts) ?? pts,
+            from: outputBuffer, pts: displayPTS,
             duration: Self.frameDuration(from: pts, to: nextPTS)) else {
             // #407: a frame the decoder produced and the layer never saw. Counted, because the
             // per-second frame count is taken on the decoder's side of this line.

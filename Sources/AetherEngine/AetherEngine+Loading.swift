@@ -2593,6 +2593,9 @@ extension AetherEngine {
         // on every build. Without it a software host came up aspect-fit whatever the app had set,
         // and only a second write mid-session took effect.
         let host = SoftwarePlaybackHost(videoGravity: effectiveVideoGravity)
+        #if os(macOS)
+        host.macTrueHDOutput = macTrueHDOutput
+        #endif
         extractorYieldState.activatePipeline()
         let upscaleRebuild = UpscaleRouteDecision.forRebuild(
             sessionPlan: sourceUpscalePlan,

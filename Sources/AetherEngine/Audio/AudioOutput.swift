@@ -50,12 +50,17 @@ final class AudioOutput: @unchecked Sendable {
         return _epoch
     }
 
-    init(outputLatency: @escaping @Sendable () -> Double? = AudioOutput.sessionOutputLatency) {
+    #if os(macOS)
+    // Set once before the demux loop starts. No PCM renderer on an exclusive output.
+    var macTrueHDOutput: (any MacTrueHDOutput)?
+    #endif
+    init(attachAudioRenderer: Bool = true,
+         outputLatency: @escaping @Sendable () -> Double? = AudioOutput.sessionOutputLatency) {
         self.outputLatency = outputLatency
         AudioRouteDescription.routeCache.refresh()
         renderer = AVSampleBufferAudioRenderer()
         synchronizer = AVSampleBufferRenderSynchronizer()
-        synchronizer.addRenderer(renderer)
+        if attachAudioRenderer { synchronizer.addRenderer(renderer) }
 
         // Spatial audio for AirPods Pro/Max and HomePod: renderer spatializes multichannel when system-enabled.
         renderer.allowedAudioSpatializationFormats = .multichannel

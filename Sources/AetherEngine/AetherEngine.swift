@@ -2809,6 +2809,10 @@ public final class AetherEngine: ObservableObject {
     /// SW decode host (dav1d/libavcodec) for codecs AVPlayer can't handle (AV1 on tvOS, VP9, MPEG-2, VC-1).
     /// Non-nil between load and stop when the source routed SW.
     var softwareHost: SoftwarePlaybackHost?
+    #if os(macOS)
+    /// MovieCollector patch 11. Opt in before loading a local software session.
+    @_spi(MovieCollector) public var macTrueHDOutput: (any MacTrueHDOutput)?
+    #endif
 
     /// Combine subscriptions mirroring softwareHost's @Published. Cancelled in stopInternal.
     var softwareCancellables: Set<AnyCancellable> = []
