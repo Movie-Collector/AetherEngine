@@ -2528,6 +2528,14 @@ final class NativeAVPlayerHost {
         didReachEnd = true
     }
 
+    /// MovieCollector patch (PATCHES.md, change 6): the engine seeks a session that ended back into
+    /// its item, so the next end (organic or synthesized) is reported again. Leaves the item alone.
+    func rearmEndOfMedia() {
+        guard didReachEnd else { return }
+        EngineLog.emit("[NativeAVPlayerHost] #\(sessionID) end-of-media re-armed for a seek out of the end", category: .engine)
+        didReachEnd = false
+    }
+
     /// The mirror of `markEndOfMediaReached` (AetherEngine#287): suppress an end-of-item event that
     /// AVPlayer's own seekable range contradicts, and resume instead of completing.
     ///

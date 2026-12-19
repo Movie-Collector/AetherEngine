@@ -1567,6 +1567,9 @@ public final class AetherEngine: ObservableObject {
     /// exit acts on it (`settlePlayRequestedDuringLoad`), so one load never decides twice. A `pause()`
     /// withdraws it. Cleared by a new load (a reroute keeps it) and by `stop()`.
     var playRequestedDuringLoad = false
+    /// MovieCollector patch (PATCHES.md, change 6): a host seek out of `.ended` owes the session a
+    /// `play()` once it lands; the load generation it was made in. See `AetherEngine+SeekFromEnd.swift`.
+    var seekFromEndPlayOwed: UInt64?
     /// AE#1061: picks parked until the load in flight returns. See `awaitLoadInFlightSettled`.
     var loadSettleWaiters: [CheckedContinuation<Void, Never>] = []
     /// Test seam: runs in place of the platform's execution of every background decision that has a
@@ -7824,6 +7827,8 @@ public final class AetherEngine: ObservableObject {
         resumeAfterInterruption = false
         playDeferredByInterruption = false
         playRequestedDuringLoad = false
+        // MovieCollector patch (PATCHES.md, change 6): a pause during a seek out of `.ended` wins.
+        seekFromEndPlayOwed = nil
         userPauseCount &+= 1
         // AE#1288: the next item, still preparing, then starts paused.
         _ = noteTransportDuringEndOfItemWait(playing: false)
@@ -8009,7 +8014,10 @@ public final class AetherEngine: ObservableObject {
             EngineLog.emit("[AetherEngine] seek(to:\(seconds)) ignored: not a finite position", category: .engine)
             return
         }
+        // MovieCollector patch (PATCHES.md, change 6): a VOD that ended seeks and plays on.
+        armSeekFromEnd()
         await seek(to: seconds, origin: .host, exact: exact)
+        settleSeekFromEnd()
     }
 
     /// AE#446 round 4: the same seek, with who asked for it. `.liveRejoin` is the engine coming back
@@ -8077,7 +8085,12 @@ public final class AetherEngine: ObservableObject {
         let eventOrigin = origin.eventOrigin
         // Guard: a host scrub racing stop() must not flip an idle/error engine to .seeking -> .playing.
         // .ended is terminal too: after end-of-media the host reloads to replay, it does not scrub a parked session.
+        // MovieCollector patch (PATCHES.md, change 6): except a host seek on a VOD video session that
+        // `armSeekFromEnd` let through; its item and host are still mounted.
+        let leavesEnd = state == .ended && seekFromEndPlayOwed == loadGeneration && origin == .host
         switch state {
+        case .ended where leavesEnd:
+            EngineLog.emit("[AetherEngine] seek(to:\(String(format: "%.2f", seconds))) from .ended: resuming the session there", category: .engine)
         case .idle, .ended, .error:
             EngineLog.emit("[AetherEngine] seek(to:\(seconds)) ignored: no active session (state=\(state))", category: .engine)
             emitSeekRejected(.noActiveSession, target: seconds, origin: eventOrigin, departure: departure)
@@ -8241,6 +8254,8 @@ public final class AetherEngine: ObservableObject {
         // AE#464 round 5: from here the seek target describes the session, not the load before it,
         // so a landing at exactly 0 is never read as a clock that has not published yet.
         positionUnderReconstruction = nil
+        // MovieCollector patch (PATCHES.md, change 6): the item may end again after this seek.
+        if leavesEnd { nativeHost?.rearmEndOfMedia() }
         state = .seeking
         // Span isSeeking across the real landing, not just the optimistic .playing flip (#38).
         // Generation guard at each finalize point prevents a superseded seek from clearing it.
