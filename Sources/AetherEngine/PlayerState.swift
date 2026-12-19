@@ -2224,6 +2224,14 @@ public struct TrackInfo: Identifiable, Sendable, Equatable {
     /// AE#1127: the events this track's muxer wrote into the header instead of into blocks.
     var headerEvents: [ASSHeaderEvent] = []
 
+    /// MovieCollector patch (PATCHES.md, change 5): the container's own id for the stream,
+    /// `AVStream.id`. In an MPEG-TS / Blu-ray m2ts that is the PID (0x1100 for a disc's first audio
+    /// stream), which a Blu-ray's navigation data uses to name its streams; a TrueHD track and the
+    /// AC-3 core libavformat splits off it share one. Set for the audio and subtitle tracks the
+    /// demuxer reads from the source; nil for tracks that are not a demuxed stream (external
+    /// subtitles, closed captions, live and remote HLS renditions).
+    public internal(set) var streamID: Int? = nil
+
     public init(id: Int, name: String, codec: String, language: String?, channels: Int = 0, bitrate: Int64 = 0, isDefault: Bool, isForced: Bool = false, isHearingImpaired: Bool = false, isCommentary: Bool = false, isVisualImpaired: Bool = false, isAtmos: Bool = false, assHeader: String? = nil, isExternal: Bool = false, isNativelyRenderedSubtitle: Bool = false, sampleRate: Int = 0, bitsPerSample: Int = 0, sampleFormat: String? = nil, channelLayout: String? = nil, profile: String? = nil, isDTSX: Bool = false) {
         self.sampleRate = sampleRate
         self.bitsPerSample = bitsPerSample

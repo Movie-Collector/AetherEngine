@@ -3430,6 +3430,9 @@ public final class Demuxer: @unchecked Sendable {
         )
         if let title, !title.isEmpty { info.sourceTitle = title }
         info.headerEvents = headerEvents
+        // MovieCollector patch (PATCHES.md, change 5): the stream's PID (container id) for hosts that
+        // match a disc's own stream numbers.
+        info.streamID = Int(stream.pointee.id)
         return info
     }
 
