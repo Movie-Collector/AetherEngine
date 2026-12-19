@@ -353,6 +353,106 @@ public actor FrameExtractor: StillSource {
         scheduleIdleClose()
     }
 
+    #if DEBUG || os(macOS)
+    /// MovieCollector's native reference player needs only source timestamps.
+    /// No still image, RGB conversion or replacement of AVPlayer's Dolby Vision picture.
+    public func comparisonInterval(at seconds: Double, frameDuration: Double) async -> Range<Double>? {
+        guard !isShutDown, !Task.isCancelled, seconds.isFinite, seconds >= 0,
+              (0.005...0.1).contains(frameDuration) else { return nil }
+        currentToken?.cancel()
+        let token = CancelToken()
+        currentToken = token
+        let context = self.context
+        return await withTaskCancellationHandler {
+            await runOnQueue {
+                guard !token.isCancelled, (try? context.ensureOpen()) != nil else { return nil }
+                defer { context.close() }
+                return context.comparisonSelection(at: seconds, frameDuration: frameDuration, timingOnly: true,
+                                                   isCancelled: { token.isCancelled })?.interval
+            }
+        } onCancel: { token.cancel() }
+    }
+
+    #if os(macOS)
+    /// Project an ordered run with one seek. Construct the transform and its
+    /// history on the decode queue. Only compact results cross back to the UI.
+    public func comparisonSequence<T: Sendable>(
+        from start: Double, count: Int, frameDuration: Double,
+        prepare: @escaping @Sendable () throws -> (HDRComparisonSource) throws -> T
+    ) async throws -> [T] {
+        guard (2...120).contains(count) else { return [] }
+        return try await readSequence(from: start, limit: count, frameDuration: frameDuration,
+                                      requireCount: true, prepare: prepare)
+    }
+
+    /// Read a bounded analysis window, allowing EOF. Return only value
+    /// measurements. The caller verifies coverage before reusing a result.
+    public func comparisonMeasurements<T: Codable & Sendable>(
+        from start: Double, upTo limit: Int, frameDuration: Double,
+        prepare: @escaping @Sendable () throws -> (HDRComparisonSource) throws -> T
+    ) async throws -> [T] {
+        guard (2...960).contains(limit) else { return [] }
+        return try await readSequence(from: start, limit: limit, frameDuration: frameDuration,
+                                      requireCount: false, prepare: prepare)
+    }
+
+    private func readSequence<T: Sendable>(
+        from start: Double, limit count: Int, frameDuration: Double, requireCount: Bool,
+        prepare: @escaping @Sendable () throws -> (HDRComparisonSource) throws -> T
+    ) async throws -> [T] {
+        guard !isShutDown, start.isFinite, start >= 0,
+              (0.005...0.1).contains(frameDuration) else { return [] }
+        try Task.checkCancellation()
+        currentToken?.cancel()
+        let token = CancelToken()
+        currentToken = token
+        let context = self.context
+        let result: Result<[T], Error> = await withTaskCancellationHandler {
+            await runOnQueue {
+                Result {
+                    guard !token.isCancelled else { throw CancellationError() }
+                    try context.ensureOpen()
+                    defer { context.close() }
+                    var frames: [T] = []
+                    let transform = try prepare()
+                    var failure: Error?
+                    let selection = context.comparisonSelection(
+                        at: start, frameDuration: frameDuration, timingOnly: false,
+                        consume: { source in
+                            do { frames.append(try transform(source)) }
+                            catch { failure = error; return false }
+                            return frames.count < count && !token.isCancelled
+                        }, isCancelled: { token.isCancelled })
+                    if token.isCancelled { throw CancellationError() }
+                    if let failure { throw failure }
+                    guard selection?.failed == false, !requireCount || frames.count == count else { return [] }
+                    return frames
+                }
+            }
+        } onCancel: { token.cancel() }
+        try Task.checkCancellation()
+        return try result.get()
+    }
+    #endif
+
+    /// MovieCollector comparison. Use a dedicated software extractor and skip the SDR still cache.
+    public func hdr10ComparisonFrame(at seconds: Double, frameDuration: Double) async -> HDRComparisonSource? {
+        guard !isShutDown, !Task.isCancelled, seconds.isFinite, seconds >= 0,
+              (0.005...0.1).contains(frameDuration) else { return nil }
+        currentToken?.cancel()
+        let token = CancelToken()
+        currentToken = token
+        let context = self.context
+        return await withTaskCancellationHandler {
+            await runOnQueue {
+                guard !token.isCancelled, (try? context.ensureOpen()) != nil else { return nil }
+                defer { context.close() }
+                return context.comparisonFrame(at: seconds, frameDuration: frameDuration, isCancelled: { token.isCancelled })
+            }
+        } onCancel: { token.cancel() }
+    }
+    #endif
+
     /// Permanently tear down the decode context and clear the cache. Awaits teardown on
     /// the decode queue, so on return the FFmpeg demuxer/codec/sws are fully released.
     /// After shutdown() the extractor is dead: thumbnail/preview/snapshot/prewarm return nil/no-op

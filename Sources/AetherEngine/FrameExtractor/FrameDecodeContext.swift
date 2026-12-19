@@ -51,6 +51,38 @@ final class FrameDecodeContext: @unchecked Sendable {
     private var loggedHardwareFallback = false
     private var swsContext: UnsafeMutablePointer<SwsContext>?
     private var videoStreamIndex: Int32 = -1
+    #if DEBUG || os(macOS)
+    // MovieCollector: only used during an isolated HDR comparison decode on the serial queue.
+    private var comparison: HDRFrameSelection?
+
+    func comparisonFrame(at seconds: Double, frameDuration: Double,
+                         isCancelled: () -> Bool) -> HDRComparisonSource? {
+        comparisonSelection(at: seconds, frameDuration: frameDuration, timingOnly: false,
+                            isCancelled: isCancelled)?.result()
+    }
+
+    func comparisonSelection(at seconds: Double, frameDuration: Double, timingOnly: Bool,
+                             consume: ((HDRComparisonSource) -> Bool)? = nil,
+                             isCancelled: () -> Bool) -> HDRFrameSelection? {
+        guard let stream = demuxer?.stream(at: videoStreamIndex), let cp = stream.pointee.codecpar else { return nil }
+        let dv = AetherEngine.dvConfig(stream: stream)
+        let eligible = cp.pointee.codec_id == AV_CODEC_ID_HEVC && VideoStreamFormat(codecpar: cp)
+            .supportsHDR10Base(profile: dv?.profile, compatibility: dv?.blCompatID)
+        let selection = HDRFrameSelection(target: seconds, duration: frameDuration,
+                                         metadata: HDR10StaticMetadataSEI.declared(by: cp).values,
+                                         framing: eligible && !timingOnly ? SeparateDolbyVisionLayers.framing(of: stream) : nil)
+        if consume != nil && dv != nil && !eligible { return nil }
+        selection.consume = consume
+        selection.timingOnly = timingOnly
+        comparison = selection
+        defer { comparison = nil }
+        // Start a little early to include the frame spanning a fractional playhead position.
+        _ = decodeFrame(at: max(0, seconds - 2 * frameDuration), mode: .snapshot, targetWidth: 0,
+                        maxSize: nil, isCancelled: isCancelled,
+                        residentDeadline: .now + .seconds(consume == nil ? 12 : 35), bounded: true)
+        return isCancelled() ? nil : selection
+    }
+    #endif
     private var timeBase = AVRational(num: 1, den: 90000)
     private var presentationStartSeconds: Double?
     /// Source SAR (sample aspect ratio) read from the stream at open. Anamorphic
@@ -605,6 +637,13 @@ final class FrameDecodeContext: @unchecked Sendable {
             offsetTicks = ticks
         }
         let deadline = residentDeadline ?? ContinuousClock.now.advanced(by: residentBudget)
+        // The comparison reads the complete multiplex. UHD titles with multiple lossless
+        // soundtracks may carry thousands of audio packets between random access points.
+        #if DEBUG || os(macOS)
+        let packetLimit = comparison == nil ? 900 : 12_000
+        #else
+        let packetLimit = 900
+        #endif
         var packetCount = 0
 
         var frame: UnsafeMutablePointer<AVFrame>? = av_frame_alloc()
@@ -693,7 +732,7 @@ final class FrameDecodeContext: @unchecked Sendable {
         }
         while true {
             if isCancelled() { return nil }
-            if residentTarget != nil || bounded, (ContinuousClock.now >= deadline || packetCount >= 900) { return nil }
+            if residentTarget != nil || bounded, (ContinuousClock.now >= deadline || packetCount >= packetLimit) { return nil }
 
             if receiveFirst {
                 receiveFirst = false
@@ -724,6 +763,9 @@ final class FrameDecodeContext: @unchecked Sendable {
                     packet = read
                 }
                 let sendRet = avcodec_send_packet(ctx, packet)
+                #if DEBUG || os(macOS)
+                if sendRet >= 0 { comparison?.record(packet, timeBase: timeBase) }
+                #endif
                 // A decoder that refuses the same packet again after a receive is not going to take it:
                 // drop it as before rather than spin.
                 if sendRet == FFmpegErr.eagain, !isRetry {
@@ -751,6 +793,13 @@ final class FrameDecodeContext: @unchecked Sendable {
                 // AE#499: before the DV, tone-map and sws branches below read it, and before the
                 // hardware transfer copies its props onto the software frame.
                 ColorDescription.backfill(frame: f, container: containerColor)
+
+                #if DEBUG || os(macOS)
+                if let comparison {
+                    if comparison.accept(f, timeBase: timeBase) { return nil }
+                    continue
+                }
+                #endif
 
                 // Skip frames before targetPTS for frame-accuracy. No-PTS frames
                 // (AV_NOPTS_VALUE == Int64.min) are accepted, so PTS-less streams

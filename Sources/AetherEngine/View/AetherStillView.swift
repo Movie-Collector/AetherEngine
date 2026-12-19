@@ -29,6 +29,15 @@ public final class AetherStillView: PlatformBaseView, HeldStillSurface {
 
     private let presenter = HeldStillPresenter()
 
+    #if DEBUG || os(macOS)
+    /// Rebuild the HDR sample layer for each side so each first sample carries its own metadata.
+    public func showComparison(_ pixels: CVPixelBuffer) -> Bool {
+        showStill(pixels, gravity: videoGravity, isHDR: true)
+    }
+
+    public var comparisonReady: Bool { presenter.layer?.isReadyForDisplay == true }
+    #endif
+
     #if canImport(UIKit)
     public override init(frame: CGRect) {
         super.init(frame: frame)
