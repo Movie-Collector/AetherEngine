@@ -2479,6 +2479,11 @@ public final class HLSVideoEngine: @unchecked Sendable {
                 isLive: isLiveSession
             )
         let measuredVideoNALFraming = framingNormalization.measuredFraming
+        // MovieCollector patch: HDR10 static metadata the container left out, from the SEI, so the
+        // init segment carries `mdcv` / `clli` (HLSVideoEngine+HDR10StaticMetadata.swift).
+        fillHDR10StaticMetadataFromSEI(
+            demuxer: dem, videoStreamIndex: videoIndex, codecpar: codecpar,
+            framing: measuredVideoNALFraming, isLive: isLiveSession)
 
         let videoExtradataOverride: [UInt8]?
         if let normalized = framingNormalization.extradataOverride {
