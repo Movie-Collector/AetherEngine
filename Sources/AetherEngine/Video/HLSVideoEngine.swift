@@ -3793,6 +3793,7 @@ public final class HLSVideoEngine: @unchecked Sendable {
     var audioBridgeLiveBytes: Int { subsystemSnapshot().audioBridge?.liveBytes.totalBytes ?? 0 }
     var audioBridgeOutputBytesLifetime: Int64 { subsystemSnapshot().audioBridge?.outputBytesLifetime ?? 0 }
     var objectAudioActivity: ObjectAudioActivity? { subsystemSnapshot().audioBridge?.objectAudioActivity }
+    func takeObjectAudioScenes() -> [ObjectAudioScene] { subsystemSnapshot().audioBridge?.takeObjectAudioScenes() ?? [] }
     var lastAVGapMs: Double { subsystemSnapshot().producer?.lastAVGapMs ?? 0 }
 
     /// Current route-aware cache contract. Byte fields come from the cache ledger, not segment-count

@@ -647,6 +647,15 @@ extension AetherEngine {
         softwareHost?.objectAudioActivity ?? nativeVideoSession?.objectAudioActivity ?? audioHost?.objectAudioActivity
     }
 
+    /// The `ObjectAudioScene`s the object renderer recorded since the last call, oldest first. Empty
+    /// unless `ObjectAudioScene.isRecording` was on when the session's audio was built, and off
+    /// `objectAudioRendering`.
+    public func takeObjectAudioScenes() -> [ObjectAudioScene] {
+        if let softwareHost { return softwareHost.takeObjectAudioScenes() }
+        if let nativeVideoSession { return nativeVideoSession.takeObjectAudioScenes() }
+        return audioHost?.takeObjectAudioScenes() ?? []
+    }
+
     /// Cumulative encoded-audio bytes the bridge has emitted this session. Zero when bridge is not active
     /// (stream-copy path or video-only source). The telemetry sampler diffs it into a live bridge output bitrate.
     var audioBridgeOutputBytesLifetime: Int64 {

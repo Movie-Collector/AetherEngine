@@ -369,6 +369,7 @@ final class SoftwarePlaybackHost {
     #endif
     /// What the object renderer is doing on this host; nil unless TrueHD Atmos or DTS:X is rendered.
     var objectAudioActivity: ObjectAudioActivity? { audioDecoder?.objectAudioActivity }
+    func takeObjectAudioScenes() -> [ObjectAudioScene] { audioDecoder?.takeObjectAudioScenes() ?? [] }
     /// How this session's audio reaches the renderer (`SoftwareAtmosRoute`), for the logs and the tests.
     private(set) var audioRoute: SoftwareAtmosRoute = .pcm
     /// The route needs `AtmosOutputActivator` (`SoftwareAtmosRoute.takesAtmosOutputActivator`).

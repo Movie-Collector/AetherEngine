@@ -500,6 +500,7 @@ final class AudioPlaybackHost {
     private(set) var audioRouteTakesAtmosActivator = false
     /// `LiveTelemetry.objectAudio` for a rendered bed, nil on every other route.
     var objectAudioActivity: ObjectAudioActivity? { audioDecoder?.objectAudioActivity }
+    func takeObjectAudioScenes() -> [ObjectAudioScene] { audioDecoder?.takeObjectAudioScenes() ?? [] }
     /// How the host waits for the Atmos decoder registration. Replaced by tests.
     var atmosPrimerWait: @MainActor () async -> Void = { await AtmosDecoderPrimer.shared.ensurePrimed() }
 

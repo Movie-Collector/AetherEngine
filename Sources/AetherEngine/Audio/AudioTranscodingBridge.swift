@@ -53,6 +53,8 @@ protocol AudioTranscodingBridge: AnyObject, Sendable {
     /// What the object renderer is doing, for `LiveTelemetry.objectAudio`; nil for a bridge without
     /// one. Read off the pump thread, like `outputBytesLifetime`.
     var objectAudioActivity: ObjectAudioActivity? { get }
+    /// `ObjectAudioScene`s recorded since the last call; empty for a bridge without objects.
+    func takeObjectAudioScenes() -> [ObjectAudioScene]
 }
 
 extension AudioBridge: AudioTranscodingBridge {
@@ -78,6 +80,7 @@ extension AudioBridge: AudioTranscodingBridge {
 
 extension AudioTranscodingBridge {
     var objectAudioActivity: ObjectAudioActivity? { nil }
+    func takeObjectAudioScenes() -> [ObjectAudioScene] { [] }
     // SpatialAudioBridge keeps its encoder on the source itself (`place(at:)`).
     func setFillsSourceGaps(_ on: Bool) {}
     func takeFilledGaps() -> [AudioBridge.FilledGap] { [] }

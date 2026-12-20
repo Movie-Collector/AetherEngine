@@ -153,6 +153,11 @@ final class SpatialAudioBridge: AudioTranscodingBridge, @unchecked Sendable {
     private var latestActivity: ObjectAudioActivity?
     var objectAudioActivity: ObjectAudioActivity? { activityLock.withLock { latestActivity } }
 
+    /// `ObjectAudioScene` recording, when it was on as the bridge was built. Written under `opLock`,
+    /// drained by `takeObjectAudioScenes` behind a lock of its own.
+    private let sceneBuilder: ObjectAudioSceneBuilder?
+    func takeObjectAudioScenes() -> [ObjectAudioScene] { sceneBuilder?.take() ?? [] }
+
     /// AE#641: called once, on the pump thread, when the object decoder has been fed
     /// `silentFeedPacketThreshold` packets in a row without returning a block. The APAC
     /// sample entry is written up front, like FLAC's, so nothing downstream fails on its own and the
@@ -191,6 +196,8 @@ final class SpatialAudioBridge: AudioTranscodingBridge, @unchecked Sendable {
         self.binaural = binaural
         self.decoder = decoder
         levelMeter = BedLevelMeter(layout: layout, sampleRate: Self.sampleRate)
+        sceneBuilder = ObjectAudioScene.isRecording
+            ? ObjectAudioSceneBuilder(layout: layout, sampleRate: Self.sampleRate, rendersOutput: true) : nil
         limiter = PeakLimiter(sampleRate: Self.sampleRate)
         let rate: Int
         let baseSink: SpatialBedSink
@@ -422,6 +429,7 @@ final class SpatialAudioBridge: AudioTranscodingBridge, @unchecked Sendable {
         defer { opLock.unlock() }
         decoder.reset()
         placement?.reset()
+        sceneBuilder?.reset()
         splitter?.reset()
         sink.reset()
         limiter.reset()
@@ -512,6 +520,9 @@ final class SpatialAudioBridge: AudioTranscodingBridge, @unchecked Sendable {
             place(at: end + (block.inputFrameOffset - expected))
         }
         nextExpectedInputOffset = block.inputFrameOffset + Int64(block.frameCount)
+        sceneBuilder?.add(roles: block.roles, planes: block.planes, frameCount: block.frameCount,
+                          updates: block.updates, configurationGeneration: block.configurationGeneration,
+                          startFrame: (originFrame ?? encoderStartFrame ?? 0) + block.inputFrameOffset)
 
         output.ensureCapacity(pendingFrames + block.frameCount, keeping: pendingFrames)
         if let bed = block.bed {
@@ -623,6 +634,7 @@ final class SpatialAudioBridge: AudioTranscodingBridge, @unchecked Sendable {
         // Where this chunk plays, for the level line: the anchor is a source PTS in 48 kHz frames.
         logLevels(levelMeter.add(output.planes.map { UnsafePointer($0) }, frameCount: frames,
                                  startSeconds: Double(position) / Double(Self.sampleRate)))
+        sceneBuilder?.addRendered(output.planes.map { UnsafePointer($0) }, frameCount: frames, startFrame: position)
         output = sink.submit(output, frames: frames, position: position)
         encoderFramesIn += Int64(frames)
     }

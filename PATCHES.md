@@ -153,6 +153,24 @@ Changes from upstream:
     adjustment to the final video timestamp. Other tracks and hosts retain normal routing.
     See Spikes/MacPlayer for the HDMI device and offline playback checks.
 
+12. Object audio scenes (`Audio/Spatial/ObjectAudioScene.swift`, new): a public,
+    read-only view of what an object-audio presentation does, for hosts that
+    show it. `ObjectAudioScene` is one 10 ms window: every element (bed
+    channel, LFE, object) with its allocentric position, metadata gain and
+    RMS signal level, and the level of each speaker of a `SpatialSpeakerLayout`.
+    - Off by default. With `ObjectAudioScene.isRecording` set before a load,
+      `SpatialAudioBridge` keeps a bounded queue (about 40 s) whose speaker
+      levels are measured on the bed it renders and plays, and
+      `AetherEngine.takeObjectAudioScenes()` drains it. The call goes through
+      the same producer and bridge protocols as `objectAudioActivity`
+      (default: empty).
+    - `ObjectAudioSceneDecoder` (TrueHDObjectAudio trait) decodes packets a
+      host sends elsewhere, such as bitstream passthrough, for display only.
+      Its speaker levels are estimated: each element's level times its
+      `AllocentricPanner` gains, summed in power.
+    - `SpatialSpeaker.roomPosition` and `isLowFrequencyEffects` are public.
+    Nothing changes in playback when recording is off.
+
 The tests for change 2 are in
 `Packages/MCPlayback/Tests/MCPlaybackTests/HDR10StaticMetadataTests.swift`, for
 change 3 in `Packages/MCPlayback/Tests/MCPlaybackTests/FrameProcessorRouteTests.swift`
